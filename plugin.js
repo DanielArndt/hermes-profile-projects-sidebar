@@ -2031,6 +2031,24 @@ function sortProfileProjects(projects, activeId, prefs) {
   })
 }
 
+function filterProfileProjectsForPicker(projects, activeId, prefs, query) {
+  const sorted = sortProfileProjects(projects || [], activeId, {
+    ...(prefs || {}),
+    showEmptyProjects: true
+  })
+  const q = String(query || '').trim().toLowerCase()
+  if (!q) return sorted
+  return sorted.filter(proj => {
+    const rootPath = projectRootCwd(proj)
+    const fmtPath = rootPath ? displayPath(rootPath) : ''
+    return (
+      String(proj.label || '').toLowerCase().includes(q) ||
+      fmtPath.toLowerCase().includes(q) ||
+      String(rootPath || '').toLowerCase().includes(q)
+    )
+  })
+}
+
 // ── Dialogs (Create / Edit Project, Confirm Delete) ──────────────────────────
 
 function ProjectEditorDialog({ state, onClose, profiles, onSaved }) {
@@ -2388,6 +2406,202 @@ function ProjectEditorDialog({ state, onClose, profiles, onSaved }) {
                 children: saving ? 'Saving…' : isEdit ? 'Save Changes' : 'Create Project'
               })
             ]
+          })
+        ]
+      })
+    })
+  })
+}
+
+function ProjectSearchDialog({
+  profileGroup,
+  onClose,
+  onStartChatInProject,
+  prefs,
+  assetUrl
+}) {
+  const open = Boolean(profileGroup)
+  const [query, setQuery] = useState('')
+  const [selectedIndex, setSelectedIndex] = useState(0)
+  const inputRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) return
+    setQuery('')
+    setSelectedIndex(0)
+    const timer = setTimeout(() => inputRef.current?.focus(), 0)
+    return () => clearTimeout(timer)
+  }, [open, profileGroup?.key])
+
+  const filteredProjects = useMemo(
+    () =>
+      profileGroup
+        ? filterProfileProjectsForPicker(
+            profileGroup.projects,
+            profileGroup.activeId,
+            prefs,
+            query
+          )
+        : [],
+    [profileGroup, prefs, query]
+  )
+
+  const activeIndex =
+    filteredProjects.length > 0
+      ? Math.max(0, Math.min(selectedIndex, filteredProjects.length - 1))
+      : -1
+
+  const handleSelectProject = project => {
+    if (!project || !profileGroup) return
+    haptic('selection')
+    onClose()
+    void onStartChatInProject(profileGroup.key, project, false)
+  }
+
+  const handleKeyDown = event => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (filteredProjects.length > 0) {
+        setSelectedIndex(i => (i + 1) % filteredProjects.length)
+      }
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (filteredProjects.length > 0) {
+        setSelectedIndex(i => (i - 1 + filteredProjects.length) % filteredProjects.length)
+      }
+    } else if (event.key === 'Enter') {
+      if (activeIndex >= 0 && filteredProjects[activeIndex]) {
+        event.preventDefault()
+        handleSelectProject(filteredProjects[activeIndex])
+      }
+    }
+  }
+
+  const displayName = profileGroup?.displayName || ''
+
+  return jsx(Dialog, {
+    open,
+    onOpenChange: nextOpen => {
+      if (!nextOpen) onClose()
+    },
+    children: jsx(DialogContent, {
+      className: 'sm:max-w-md',
+      children: jsxs('div', {
+        className: 'flex flex-col gap-3',
+        children: [
+          jsxs(DialogHeader, {
+            children: [
+              jsxs(DialogTitle, {
+                className: 'flex items-center gap-2',
+                children: [
+                  profileGroup &&
+                    jsx(ProfileAvatarGraphic, {
+                      profileName: profileGroup.key,
+                      profileRow: profileGroup.profileRow,
+                      assetUrl,
+                      size: 18,
+                      shapeStyle: prefs?.shapeStyle || 'rounded'
+                    }),
+                  jsx('span', { children: `Search projects in ${displayName}` })
+                ]
+              }),
+              jsx(DialogDescription, {
+                children: 'Pick a project to start a new session in it.'
+              })
+            ]
+          }),
+          jsx(SearchField, {
+            variant: 'box',
+            inputRef,
+            'aria-label': `Search projects in ${displayName}`,
+            placeholder: 'Filter by project name or path…',
+            value: query,
+            onChange: next => {
+              setQuery(next)
+              setSelectedIndex(0)
+            },
+            onKeyDown: handleKeyDown
+          }),
+          jsx('div', {
+            role: 'listbox',
+            'aria-label': `Projects in ${displayName}`,
+            className: 'flex max-h-72 flex-col gap-0.5 overflow-y-auto pr-0.5',
+            children:
+              filteredProjects.length === 0
+                ? jsx('div', {
+                    className:
+                      'rounded-md px-3 py-6 text-center text-xs text-(--ui-text-tertiary)',
+                    children: query.trim()
+                      ? `No projects matching "${query.trim()}"`
+                      : 'No projects in this profile.'
+                  })
+                : filteredProjects.map((proj, idx) => {
+                    const isActive = idx === activeIndex
+                    const rootPath = projectRootCwd(proj)
+                    const fmtPath = rootPath ? displayPath(rootPath) : ''
+                    return jsxs(
+                      'button',
+                      {
+                        type: 'button',
+                        role: 'option',
+                        'aria-selected': isActive,
+                        className: cn(
+                          'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                          isActive
+                            ? 'bg-(--ui-control-active-background) text-foreground'
+                            : 'text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-foreground'
+                        ),
+                        onMouseEnter: () => setSelectedIndex(idx),
+                        onClick: () => handleSelectProject(proj),
+                        children: [
+                          jsxs('div', {
+                            className: 'flex min-w-0 flex-1 items-center gap-2',
+                            children: [
+                              jsx(ProjectGlyph, { project: proj, size: '0.875rem' }),
+                              jsxs('div', {
+                                className: 'flex min-w-0 flex-1 flex-col',
+                                children: [
+                                  jsxs('div', {
+                                    className: 'flex min-w-0 items-center gap-1',
+                                    children: [
+                                      jsx('span', {
+                                        className: 'truncate font-medium',
+                                        children: proj.label
+                                      }),
+                                      proj.isAuto &&
+                                        jsx('span', {
+                                          className:
+                                            'shrink-0 rounded bg-(--ui-control-active-background) px-1 py-px text-[0.5625rem] text-(--ui-text-tertiary)',
+                                          children: 'repo'
+                                        })
+                                    ]
+                                  }),
+                                  fmtPath &&
+                                    jsx('span', {
+                                      className:
+                                        'truncate font-mono text-[0.625rem] text-(--ui-text-quaternary)',
+                                      children: fmtPath
+                                    })
+                                ]
+                              })
+                            ]
+                          }),
+                          jsxs('div', {
+                            className: 'flex shrink-0 items-center gap-1.5 text-(--ui-text-tertiary)',
+                            children: [
+                              proj.sessionCount > 0 &&
+                                jsx('span', {
+                                  className: 'text-[0.625rem] tabular-nums text-(--ui-text-quaternary)',
+                                  children: String(proj.sessionCount)
+                                }),
+                              jsx(Codicon, { name: 'comment', size: '0.75rem' })
+                            ]
+                          })
+                        ]
+                      },
+                      proj.id
+                    )
+                  })
           })
         ]
       })
@@ -4392,6 +4606,7 @@ function ProfileProjectsSection({
   searchQuery,
   assetUrl,
   onCreateProjectInProfile,
+  onSearchProjectInProfile,
   onOpenFolderInProfile,
   onEditProject,
   onDeleteProject,
@@ -4675,6 +4890,22 @@ function ProfileProjectsSection({
                 : totalSessions > 0
                   ? `${totalSessions}c`
                   : '0p'
+          }),
+          jsx(Tip, {
+            label: `Search projects in ${displayName}`,
+            side: 'top',
+            children: jsx(Button, {
+              'aria-label': `Search projects in ${displayName}`,
+              size: 'icon-xs',
+              variant: 'ghost',
+              className:
+                'size-5 shrink-0 rounded-[4px] text-(--ui-text-tertiary) hover:bg-(--ui-control-active-background) hover:text-foreground',
+              onClick: e => {
+                e.stopPropagation()
+                onSearchProjectInProfile?.(profileKey)
+              },
+              children: jsx(Codicon, { name: 'search', size: '0.75rem' })
+            })
           }),
           jsx(Tip, {
             label: `New project in ${displayName}`,
@@ -5046,6 +5277,15 @@ function ProfileProjectsPane({ prefsAtom, updatePrefs, storage, os }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [editorState, setEditorState] = useState(null)
   const [deleteConfirm, setDeleteConfirm] = useState(null)
+  const [projectSearchProfileKey, setProjectSearchProfileKey] = useState(null)
+
+  const projectSearchProfile = useMemo(
+    () =>
+      projectSearchProfileKey
+        ? profileGroups.find(p => p.key === projectSearchProfileKey) || null
+        : null,
+    [projectSearchProfileKey, profileGroups]
+  )
 
   const [profileOpenMap, setProfileOpenMap] = useState(() =>
     storage.get('profileOpenMap', {})
@@ -5748,6 +5988,8 @@ function ProfileProjectsPane({ prefsAtom, updatePrefs, storage, os }) {
                         assetUrl: assetMap[profGroup.key] || null,
                         onCreateProjectInProfile: profKey =>
                           setEditorState({ mode: 'create', profile: profKey }),
+                        onSearchProjectInProfile: profKey =>
+                          setProjectSearchProfileKey(profKey),
                         onOpenFolderInProfile: handleOpenFolderInProfile,
                         onEditProject: (profKey, project) =>
                           setEditorState({ mode: 'edit', profile: profKey, project }),
@@ -5778,6 +6020,14 @@ function ProfileProjectsPane({ prefsAtom, updatePrefs, storage, os }) {
           })
           void refetch()
         }
+      }),
+      // Search Projects to Start New Session Modal
+      jsx(ProjectSearchDialog, {
+        profileGroup: projectSearchProfile,
+        onClose: () => setProjectSearchProfileKey(null),
+        onStartChatInProject: handleStartChatInProject,
+        prefs,
+        assetUrl: projectSearchProfile ? assetMap[projectSearchProfile.key] || null : null
       }),
       // Delete Project Confirmation
       typeof ConfirmDialog === 'function' &&
