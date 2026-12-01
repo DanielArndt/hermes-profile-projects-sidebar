@@ -18,6 +18,36 @@ A Hermes Desktop UI plugin that adds a dedicated **Projects** view tab (`SESSION
 - **Draft Retention:** Unsent text in a new chat is saved per `(Profile, Project)` and restored the next time you open a new chat for that pair. Each saved draft also shows as a `Draft` row at the top of its project (click to resume, `×` to discard); sending the message clears it.
 - **Project Management:** Create, edit, delete, or transfer projects between profiles directly from the sidebar. Open a project's folder in VS Code from its `…` or right-click menu (requires the `code` CLI).
 
+## Colors, Highlights & Status Indicators
+
+### Glowing Borders (Action Cues)
+
+Glowing row borders (`arc-border`) are reserved strictly for chats that need your attention, across regular sessions, scheduled-run rows, and Bot Chat:
+
+| Border Glow | Meaning |
+|---|---|
+| **Green** | Unread response — a new reply arrived that you have not opened yet. |
+| **Red** | Pending input — waiting on your command approval or clarification answer. |
+| **None** | Working, quiet/stalled, background, draft, or idle chats do not glow. |
+
+### Status Dots & Spinners
+
+The indicator at the start of each session row, scheduled-run row, and Bot pill reflects the live turn state:
+
+| Indicator | Meaning |
+|---|---|
+| **Yellow spinning arc** | Agent is actively working (includes active turns, quiet/stalled turns, and background/subagent work; renders static when reduced motion is enabled). |
+| **Red dot** | Waiting for your input (command approval or clarification question). |
+| **Green dot** | Unread response. |
+| **Solid dot** (project color or muted) | Idle — no active work or unread reply. |
+| **Hollow dot** (ring) | Marked **done** (shown only when no live work is running, keeping its underlying color). |
+
+### Row Highlights & Profile Tints
+
+- **Selected chat / active draft row:** Soft profile-colored fill with a `1px` inset ring in the profile's color.
+- **Current workspace project row:** Subtle profile-colored fill with no border or ring, distinguishing the active project from the selected chat.
+- **Profile sections:** Tinted with the profile's signature color (configurable as `Off`, `Subtle`, `Medium`, or `Strong` in settings).
+
 ## Installation
 
 ### Symlink (Local Development)
