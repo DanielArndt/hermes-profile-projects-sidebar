@@ -89,6 +89,7 @@ const DISMISSED_AUTO_STORAGE_KEY = 'hermes.desktop.dismissedAutoProjects'
 const DONE_SESSIONS_STORAGE_KEY = 'hermes.plugin.projects-sidebar.doneSessions'
 const DONE_SESSIONS_META_STORAGE_KEY = 'hermes.plugin.projects-sidebar.doneSessionMeta'
 const DONE_SESSIONS_EVENT = 'hermes-projects-sidebar:done-changed'
+const STARRED_PROJECTS_STORAGE_KEY = 'hermes.plugin.projects-sidebar.starredProjects'
 const AUTO_ARCHIVE_SWEEP_MS = 60 * 60 * 1000
 const AUTO_ARCHIVE_MIN_GAP_MS = 60 * 1000
 const AUTO_ARCHIVE_PAGE_LIMIT = 100
@@ -175,6 +176,7 @@ const $pendingDraftTarget = atom(null)
 const $composerDrafts = atom({})
 const $activeDraftId = atom(null)
 const $appearanceDigest = atom('')
+const $starredProjects = atom(readStarredProjects())
 const canonicalChatFlights = new Map()
 
 let cancelPendingWorkspaceApply = null
@@ -277,6 +279,51 @@ function writeDismissedAutoProjects(set) {
   } catch {
     // Ignore storage errors
   }
+}
+
+function projectStarKey(profileKey, projectId) {
+  if (!projectId) return ''
+  return `${normalizeProfile(profileKey)}::${projectId}`
+}
+
+function readStarredProjects() {
+  try {
+    const raw = window.localStorage.getItem(STARRED_PROJECTS_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function writeStarredProjects(set) {
+  try {
+    window.localStorage.setItem(STARRED_PROJECTS_STORAGE_KEY, JSON.stringify([...set]))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function isProjectStarred(starredProjects, profileKey, project) {
+  if (!starredProjects || !project || project.isNoProject || !project.id) return false
+  const key = projectStarKey(profileKey || project.profile, project.id)
+  return Boolean(key && starredProjects.has(key))
+}
+
+function toggleProjectStar(profileKey, project) {
+  if (!project || project.isNoProject || !project.id) return false
+  const key = projectStarKey(profileKey || project.profile, project.id)
+  if (!key) return false
+  const next = new Set(readStarredProjects())
+  const starred = !next.has(key)
+  if (starred) {
+    next.add(key)
+  } else {
+    next.delete(key)
+  }
+  writeStarredProjects(next)
+  $starredProjects.set(next)
+  return starred
 }
 
 function readDoneSessions() {
@@ -1980,7 +2027,7 @@ function useProfileProjectsDirectory() {
   })
 }
 
-function sortProfileProjects(projects, activeId, prefs) {
+function sortProfileProjects(projects, activeId, prefs, starredProjects = null, profileKey = null) {
   const showAuto = prefs.showAutoProjects !== false
   const showHome = prefs.showHomeBucket !== false
   const showEmpty = prefs.showEmptyProjects !== false
@@ -1991,10 +2038,13 @@ function sortProfileProjects(projects, activeId, prefs) {
     if (p.isNoProject) {
       return Boolean(showHome)
     }
+    const starred =
+      typeof isProjectStarred === 'function' &&
+      isProjectStarred(starredProjects, profileKey || p.profile, p)
     if (p.isAuto) {
-      return showAuto && (p.sessionCount || 0) > 0
+      return showAuto && ((p.sessionCount || 0) > 0 || starred)
     }
-    if (!showEmpty && (p.sessionCount || 0) <= 0) {
+    if (!showEmpty && (p.sessionCount || 0) <= 0 && !starred) {
       return false
     }
     return true
@@ -3994,6 +4044,8 @@ function ProfileProjectRow({
   onMoveCurrentChatHere,
   canMoveCurrentChat,
   onTransferProject,
+  isStarred = false,
+  onToggleStar,
   onRefresh,
   os
 }) {
@@ -4153,8 +4205,9 @@ function ProfileProjectRow({
     }
   }
 
-  const renderMenuItems = MenuItemComponent =>
-    [
+  const renderMenuItems = MenuItemComponent => {
+    const starred = typeof isStarred !== 'undefined' && Boolean(isStarred)
+    return [
       jsx(
         MenuItemComponent,
         {
@@ -4212,6 +4265,27 @@ function ProfileProjectRow({
             })
           },
           'edit'
+        ),
+      !project.isNoProject &&
+        jsx(
+          MenuItemComponent,
+          {
+            onSelect: () => {
+              haptic('selection')
+              onToggleStar?.(profileKey, project)
+            },
+            children: jsxs('span', {
+              className: 'flex items-center gap-2',
+              children: [
+                jsx(Codicon, {
+                  name: starred ? 'star-full' : 'star-empty',
+                  size: '0.8rem'
+                }),
+                jsx('span', { children: starred ? 'Unstar project' : 'Star project' })
+              ]
+            })
+          },
+          'toggle-star'
         ),
       rootPath &&
         jsx(
@@ -4294,6 +4368,7 @@ function ProfileProjectRow({
           'dismiss-auto'
         )
     ].filter(Boolean)
+  }
 
   const otherProfiles = allProfiles.filter(p => p.key !== profileKey)
 
@@ -4334,6 +4409,13 @@ function ProfileProjectRow({
                     title: formattedPath ? `${project.label} (${formattedPath})` : project.label,
                     children: project.label
                   }),
+                  isStarred &&
+                    jsx(Codicon, {
+                      name: 'star-full',
+                      size: '0.6875rem',
+                      className: 'shrink-0 text-(--ui-text-tertiary)',
+                      'aria-label': 'Starred project'
+                    }),
                   project.isAuto &&
                     jsx('span', {
                       className:
@@ -4614,11 +4696,15 @@ function ProfileProjectsSection({
   onOpenBotChat,
   onMoveCurrentChatHere,
   onTransferProject,
+  starredProjects: starredProjectsProp,
+  onToggleStar,
   onRefresh,
   os
 }) {
   const { key: profileKey, displayName, profileRow, activeId, projects } = profGroup
   const isFocusedProfile = profileKey === activeProfileKey
+  const starredFromAtom = useValue(typeof $starredProjects !== 'undefined' ? $starredProjects : null)
+  const starredProjects = starredProjectsProp || starredFromAtom
 
   const canonical = profileRow?.canonical_session
   const canonicalTipId = canonical?.resolved_id || canonical?.id || null
@@ -4633,7 +4719,7 @@ function ProfileProjectsSection({
   )
 
   const sortedProjects = useMemo(() => {
-    const base = sortProfileProjects(projects, activeId, prefs)
+    const base = sortProfileProjects(projects, activeId, prefs, starredProjects, profileKey)
     if (!searchQuery) return base
     const q = searchQuery.toLowerCase()
     const profileMatches =
@@ -4664,11 +4750,15 @@ function ProfileProjectsSection({
             .includes(q)
       )
     })
-  }, [projects, activeId, prefs, searchQuery, displayName, profileKey])
+  }, [projects, activeId, prefs, starredProjects, searchQuery, displayName, profileKey])
 
   const [showEmptyProjects, setShowEmptyProjects] = useState(false)
   const emptyProjects = sortedProjects.filter(
-    project => !project.isNoProject && !(project.sessionCount > 0) && !(project.previewSessions?.length > 0)
+    project =>
+      !project.isNoProject &&
+      !(project.sessionCount > 0) &&
+      !(project.previewSessions?.length > 0) &&
+      !(typeof isProjectStarred === 'function' && isProjectStarred(starredProjects, profileKey, project))
   )
   const groupEmptyProjects = !searchQuery && emptyProjects.length > 0
   const visibleProjects = groupEmptyProjects
@@ -5026,6 +5116,16 @@ function ProfileProjectsSection({
         onMoveCurrentChatHere,
         canMoveCurrentChat,
         onTransferProject,
+        isStarred:
+          typeof isProjectStarred === 'function' &&
+          isProjectStarred(starredProjects, profileKey, project),
+        onToggleStar:
+          onToggleStar ||
+          ((profKey, proj) => {
+            if (typeof toggleProjectStar === 'function') {
+              toggleProjectStar(profKey, proj)
+            }
+          }),
         onRefresh,
         os
       },
@@ -5262,6 +5362,7 @@ function ProfileProjectsSection({
 function ProfileProjectsPane({ prefsAtom, updatePrefs, storage, os }) {
   const prefs = useValue(prefsAtom)
   const assetMap = useValue($avatarAssetMap)
+  const starredProjects = useValue($starredProjects)
   const focusedProfile = useValue(host.state.focusedSessionProfile)
   const gatewayProfile = useValue(host.state.profile)
   const rawCwd = useValue(host.state.cwd)
@@ -5303,6 +5404,16 @@ function ProfileProjectsPane({ prefsAtom, updatePrefs, storage, os }) {
       $openDialogRequest.set(null)
     }
   }, [externalDialogReq])
+
+  useEffect(() => {
+    const sync = event => {
+      if (!event || event.key === STARRED_PROJECTS_STORAGE_KEY) {
+        $starredProjects.set(readStarredProjects())
+      }
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
 
   const isProfileOpen = profileKey => {
     if (searchQuery.trim()) return true
@@ -5377,7 +5488,13 @@ function ProfileProjectsPane({ prefsAtom, updatePrefs, storage, os }) {
 
   const visibleProfileGroups = useMemo(() => {
     return profileGroups.filter(group => {
-      const projects = sortProfileProjects(group.projects, group.activeId, prefs)
+      const projects = sortProfileProjects(
+        group.projects,
+        group.activeId,
+        prefs,
+        starredProjects,
+        group.key
+      )
       if (trimmedQuery) {
         const q = trimmedQuery.toLowerCase()
         if (
@@ -5439,7 +5556,7 @@ function ProfileProjectsPane({ prefsAtom, updatePrefs, storage, os }) {
       }
       return true
     })
-  }, [profileGroups, prefs, trimmedQuery])
+  }, [profileGroups, prefs, starredProjects, trimmedQuery])
 
   const allProfilesCollapsed =
     visibleProfileGroups.length > 0 &&
